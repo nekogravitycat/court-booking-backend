@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nekogravitycat/court-booking-backend/internal/child"
 	"github.com/nekogravitycat/court-booking-backend/internal/pkg/pagination"
 	"github.com/nekogravitycat/court-booking-backend/internal/pkg/request"
 )
@@ -51,7 +52,10 @@ type Repository interface {
 	// UpdateSession reschedules and/or cancels a future session.
 	UpdateSession(ctx context.Context, courseID, sessionID string, r *TimeRange, venueNote *string, cancelReason *string) (*Session, error)
 
-	Enroll(ctx context.Context, courseID, userID string, method *string) (*Enrollment, error)
+	Enroll(ctx context.Context, courseID, userID string, method, childID *string) (*Enrollment, error)
+	// ViewerEnrollments returns the ids of the account's active seats in the
+	// course: its own (nil when none) and one per enrolled child.
+	ViewerEnrollments(ctx context.Context, courseID, userID string) (*string, []ChildEnrollment, error)
 	GetEnrollment(ctx context.Context, id string) (*Enrollment, error)
 	ListEnrollments(ctx context.Context, f EnrollmentFilter) ([]*Enrollment, int, error)
 	// CancelUserEnrollments cancels the user's active enrollments (account deactivation).
@@ -606,12 +610,12 @@ func (r *pgxRepository) UpdateSession(ctx context.Context, courseID, sessionID s
 	return &s, nil
 }
 
-const enrollmentColumns = `e.id, e.course_id, e.user_id, e.status, e.payment_status, e.payment_method, e.price, e.venue_fee,
+const enrollmentColumns = `e.id, e.course_id, e.user_id, e.child_id, e.status, e.payment_status, e.payment_method, e.price, e.venue_fee,
 	e.amount_due, e.cancel_source, e.cancelled_at, e.created_at, e.updated_at`
 
 func scanEnrollment(row pgx.Row, extra ...any) (*Enrollment, error) {
 	var e Enrollment
-	dest := append([]any{&e.ID, &e.CourseID, &e.UserID, &e.Status, &e.PaymentStatus, &e.PaymentMethod, &e.Price, &e.VenueFee,
+	dest := append([]any{&e.ID, &e.CourseID, &e.UserID, &e.ChildID, &e.Status, &e.PaymentStatus, &e.PaymentMethod, &e.Price, &e.VenueFee,
 		&e.AmountDue, &e.CancelSource, &e.CancelledAt, &e.CreatedAt, &e.UpdatedAt}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
@@ -619,7 +623,7 @@ func scanEnrollment(row pgx.Row, extra ...any) (*Enrollment, error) {
 	return &e, nil
 }
 
-func (r *pgxRepository) Enroll(ctx context.Context, courseID, userID string, method *string) (*Enrollment, error) {
+func (r *pgxRepository) Enroll(ctx context.Context, courseID, userID string, method, childID *string) (*Enrollment, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return nil, err
@@ -661,12 +665,26 @@ func (r *pgxRepository) Enroll(ctx context.Context, courseID, userID string, met
 		return nil, ErrNoUpcomingSessions
 	}
 
+	// The shared lock keeps the child from being removed while it is enrolled.
+	if childID != nil {
+		var locked string
+		err := tx.QueryRow(ctx, "SELECT id FROM public.children WHERE id = $1 AND user_id = $2 AND is_active FOR SHARE",
+			*childID, userID).Scan(&locked)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, child.ErrNotFound
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lock child failed: %w", err)
+		}
+	}
+
 	var teaches bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM public.course_coaches WHERE course_id = $1 AND coach_id = $2)
 		OR EXISTS (SELECT 1 FROM public.courses WHERE id = $1 AND (coach_id = $2 OR created_by = $2))`, courseID, userID).Scan(&teaches); err != nil {
 		return nil, fmt.Errorf("check teacher failed: %w", err)
 	}
-	if teaches {
+	// A teacher may still enroll their own child.
+	if teaches && childID == nil {
 		return nil, ErrOwnCourse
 	}
 
@@ -690,9 +708,9 @@ func (r *pgxRepository) Enroll(ctx context.Context, courseID, userID string, met
 	}
 
 	var id string
-	err = tx.QueryRow(ctx, `INSERT INTO public.enrollments (course_id, user_id, payment_status, payment_method, price, venue_fee, amount_due)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-		courseID, userID, payStatus, chosen, price, venueFee, amount).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO public.enrollments (course_id, user_id, child_id, payment_status, payment_method, price, venue_fee, amount_due)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+		courseID, userID, childID, payStatus, chosen, price, venueFee, amount).Scan(&id)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrAlreadyEnrolled
@@ -711,8 +729,34 @@ func (r *pgxRepository) Enroll(ctx context.Context, courseID, userID string, met
 
 const enrollmentJoinCols = enrollmentColumns + `,
 	c.id, c.title, c.course_type, c.status, sp.name, COALESCE(g.name, COALESCE(cu.display_name, cu.username)), ns.next_at,
-	u.id, COALESCE(u.display_name, u.username), u.avatar, u.phone, u.line_id, usl.skill_level, sl.label,
+	u.id, ` + attendeeColumns + `, u.phone, u.line_id, ` + attendeeLevel + `, sl.label,
 	att.present, att.absent, att.on_leave`
+
+// attendeeColumns describe whoever attends an enrollment e, held by user u with
+// the optional child ch: display name, avatar, then the child's details and the
+// guardian's name (all NULL when the account holder attends).
+const attendeeColumns = `COALESCE(ch.name, u.display_name, u.username), CASE WHEN e.child_id IS NULL THEN u.avatar END,
+	ch.id, ch.name, ch.gender, ch.birth_date, CASE WHEN e.child_id IS NOT NULL THEN COALESCE(u.display_name, u.username) END`
+
+// attendeeLevel is the attendee's declared level, given usl (the account's) and csl (the child's).
+const attendeeLevel = `CASE WHEN e.child_id IS NULL THEN usl.skill_level ELSE csl.skill_level END`
+
+// attendeeScan receives attendeeColumns.
+type attendeeScan struct {
+	childID, childName, childGender *string
+	childBirth                      *time.Time
+}
+
+func (a *attendeeScan) targets(displayName *string, avatar **string, guardian **string) []any {
+	return []any{displayName, avatar, &a.childID, &a.childName, &a.childGender, &a.childBirth, guardian}
+}
+
+func (a *attendeeScan) child() *ChildInfo {
+	if a.childID == nil {
+		return nil
+	}
+	return &ChildInfo{ID: *a.childID, Name: *a.childName, Gender: *a.childGender, BirthDate: *a.childBirth}
+}
 
 const nextSessionAggregate = `LATERAL (SELECT min(start_at) AS next_at FROM public.course_sessions cs
 	WHERE cs.course_id = c.id AND cs.status = 'scheduled' AND cs.start_at > now()) ns ON true`
@@ -725,14 +769,15 @@ func scanEnrollmentJoined(row pgx.Row, extra ...any) (*Enrollment, error) {
 	var cb CourseBrief
 	var st Student
 	var sum AttendanceSummary
-	e, err := scanEnrollment(row, append([]any{
-		&cb.ID, &cb.Title, &cb.Type, &cb.Status, &cb.SportName, &cb.OwnerName, &cb.NextSessionAt,
-		&st.UserID, &st.DisplayName, &st.Avatar, &st.Phone, &st.LineID, &st.SkillLevel, &st.SkillLabel,
-		&sum.Present, &sum.Absent, &sum.Leave,
-	}, extra...)...)
+	var at attendeeScan
+	targets := []any{&cb.ID, &cb.Title, &cb.Type, &cb.Status, &cb.SportName, &cb.OwnerName, &cb.NextSessionAt, &st.UserID}
+	targets = append(targets, at.targets(&st.DisplayName, &st.Avatar, &st.GuardianName)...)
+	targets = append(targets, &st.Phone, &st.LineID, &st.SkillLevel, &st.SkillLabel, &sum.Present, &sum.Absent, &sum.Leave)
+	e, err := scanEnrollment(row, append(targets, extra...)...)
 	if err != nil {
 		return nil, err
 	}
+	st.Child = at.child()
 	e.Course, e.Student, e.Attendance = &cb, &st, sum
 	return e, nil
 }
@@ -750,7 +795,9 @@ func enrollmentSelect(psql squirrel.StatementBuilderType, withTotal bool) squirr
 		LeftJoin("public.coach_groups g ON g.id = c.group_id").
 		Join("public.users u ON u.id = e.user_id").
 		LeftJoin("public.user_skill_levels usl ON usl.user_id = e.user_id AND usl.sport_id = c.sport_id").
-		LeftJoin("public.skill_levels sl ON sl.sport_id = usl.sport_id AND sl.level = usl.skill_level").
+		LeftJoin("public.children ch ON ch.id = e.child_id").
+		LeftJoin("public.child_skill_levels csl ON csl.child_id = e.child_id AND csl.sport_id = c.sport_id").
+		LeftJoin("public.skill_levels sl ON sl.sport_id = c.sport_id AND sl.level = " + attendeeLevel).
 		LeftJoin(nextSessionAggregate).
 		LeftJoin(attendanceAggregate)
 }
@@ -791,6 +838,31 @@ func (r *pgxRepository) ListEnrollments(ctx context.Context, f EnrollmentFilter)
 		}
 		return e, nil
 	})
+}
+
+func (r *pgxRepository) ViewerEnrollments(ctx context.Context, courseID, userID string) (*string, []ChildEnrollment, error) {
+	rows, err := r.pool.Query(ctx, `SELECT e.id, e.child_id, ch.name FROM public.enrollments e
+		LEFT JOIN public.children ch ON ch.id = e.child_id
+		WHERE e.course_id = $1 AND e.user_id = $2 AND e.status = 'active' ORDER BY e.created_at, e.id`, courseID, userID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list viewer enrollments failed: %w", err)
+	}
+	defer rows.Close()
+	var own *string
+	var children []ChildEnrollment
+	for rows.Next() {
+		var id string
+		var childID, name *string
+		if err := rows.Scan(&id, &childID, &name); err != nil {
+			return nil, nil, fmt.Errorf("scan viewer enrollment failed: %w", err)
+		}
+		if childID == nil {
+			own = &id
+			continue
+		}
+		children = append(children, ChildEnrollment{EnrollmentID: id, ChildID: *childID, Name: *name})
+	}
+	return own, children, rows.Err()
 }
 
 func (r *pgxRepository) CancelUserEnrollments(ctx context.Context, userID string) error {
@@ -847,12 +919,12 @@ func (r *pgxRepository) ManagerIDs(ctx context.Context, courseID string) ([]stri
 }
 
 func (r *pgxRepository) MakeupGuestIDs(ctx context.Context, sessionID string) ([]string, error) {
-	return r.collectIDs(ctx, `SELECT e.user_id FROM public.session_attendances sa JOIN public.enrollments e ON e.id = sa.enrollment_id
+	return r.collectIDs(ctx, `SELECT DISTINCT e.user_id FROM public.session_attendances sa JOIN public.enrollments e ON e.id = sa.enrollment_id
 		WHERE sa.session_id = $1 AND sa.kind = 'makeup'`, sessionID)
 }
 
 func (r *pgxRepository) StudentIDs(ctx context.Context, courseID string) ([]string, error) {
-	return r.collectIDs(ctx, "SELECT user_id FROM public.enrollments WHERE course_id = $1 AND status = 'active'", courseID)
+	return r.collectIDs(ctx, "SELECT DISTINCT user_id FROM public.enrollments WHERE course_id = $1 AND status = 'active'", courseID)
 }
 
 func (r *pgxRepository) ActiveGroupMembers(ctx context.Context, groupID string, userIDs []string) (int, error) {
@@ -872,9 +944,11 @@ func (r *pgxRepository) Seats(ctx context.Context, courseID string) ([]Seat, str
 		}
 		return nil, "", fmt.Errorf("get course timezone failed: %w", err)
 	}
-	rows, err := r.pool.Query(ctx, `SELECT u.gender, u.birth_date, COALESCE(usl.skill_level, 0)
+	rows, err := r.pool.Query(ctx, `SELECT COALESCE(ch.gender, u.gender), COALESCE(ch.birth_date, u.birth_date), COALESCE(`+attendeeLevel+`, 0)
 		FROM public.enrollments e JOIN public.courses c ON c.id = e.course_id JOIN public.users u ON u.id = e.user_id
 		LEFT JOIN public.user_skill_levels usl ON usl.user_id = e.user_id AND usl.sport_id = c.sport_id
+		LEFT JOIN public.children ch ON ch.id = e.child_id
+		LEFT JOIN public.child_skill_levels csl ON csl.child_id = e.child_id AND csl.sport_id = c.sport_id
 		WHERE e.course_id = $1 AND e.status = 'active'`, courseID)
 	if err != nil {
 		return nil, "", fmt.Errorf("list seats failed: %w", err)

@@ -1,0 +1,36 @@
+CreateChildRequest:
+  type: object
+  required: [name, birth_date, gender]
+  properties:
+    name: { type: string, minLength: 1, maxLength: 50 }
+    birth_date: { type: string, format: date, description: "不可為未來日期或早於 1900-01-01" }
+    gender: { type: string, enum: [male, female, other] }
+
+UpdateChildRequest:
+  type: object
+  description: "只更新有帶的欄位"
+  properties:
+    name: { type: string, minLength: 1, maxLength: 50 }
+    birth_date: { type: string, format: date }
+    gender: { type: string, enum: [male, female, other] }
+
+ChildResponse:
+  type: object
+  properties:
+    id: { type: string, format: uuid }
+    name: { type: string }
+    birth_date: { type: string, format: date }
+    age: { type: integer, description: "由生日計算的足歲" }
+    gender: { type: string, enum: [male, female, other] }
+    created_at: { type: string, format: date-time }
+    updated_at: { type: string, format: date-time }
+
+ChildRefResponse:
+  type: object
+  nullable: true
+  description: "出席的小孩；本人出席時為 null"
+  properties:
+    id: { type: string, format: uuid }
+    name: { type: string }
+    gender: { type: string, enum: [male, female, other] }
+    age: { type: integer }

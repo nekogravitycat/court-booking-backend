@@ -6,6 +6,7 @@ import (
 	"github.com/nekogravitycat/court-booking-backend/internal/course"
 	"github.com/nekogravitycat/court-booking-backend/internal/file"
 	"github.com/nekogravitycat/court-booking-backend/internal/pkg/request"
+	"github.com/nekogravitycat/court-booking-backend/internal/user"
 )
 
 // ---- Requests ----
@@ -160,6 +161,8 @@ type UpdateSessionRequest struct {
 
 type EnrollRequest struct {
 	PaymentMethod *string `json:"payment_method" binding:"omitempty,oneof=onsite transfer"`
+	// ChildID enrolls one of the caller's children instead of the caller.
+	ChildID *string `json:"child_id" binding:"omitempty,uuid"`
 }
 
 type ListCoursesRequest struct {
@@ -237,57 +240,79 @@ type ParticipantStatsResponse struct {
 	SkillLevels []LevelCountResponse `json:"skill_levels"`
 }
 
+type MyChildEnrollmentResponse struct {
+	EnrollmentID string `json:"enrollment_id"`
+	ChildID      string `json:"child_id"`
+	Name         string `json:"name"`
+}
+
+// ChildRefResponse is a child as shown on an enrollment or roster.
+type ChildRefResponse struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Gender string `json:"gender"`
+	Age    int    `json:"age"`
+}
+
+func newChildRef(c *course.ChildInfo) *ChildRefResponse {
+	if c == nil {
+		return nil
+	}
+	return &ChildRefResponse{ID: c.ID, Name: c.Name, Gender: c.Gender, Age: user.AgeOn(c.BirthDate, time.Now())}
+}
+
 type CourseResponse struct {
-	ID                  string                    `json:"id"`
-	OwnerType           string                    `json:"owner_type"`
-	CoachID             *string                   `json:"coach_id"`
-	GroupID             *string                   `json:"group_id"`
-	OwnerName           string                    `json:"owner_name"`
-	Title               string                    `json:"title"`
-	Description         string                    `json:"description"`
-	TeachingContent     string                    `json:"teaching_content"`
-	SportID             string                    `json:"sport_id"`
-	SportName           string                    `json:"sport_name"`
-	CourseType          string                    `json:"course_type"`
-	Capacity            int                       `json:"capacity"`
-	EnrolledCount       int                       `json:"enrolled_count"`
-	RemainingSeats      int                       `json:"remaining_seats"`
-	VenueName           string                    `json:"venue_name"`
-	LocationID          *string                   `json:"location_id"`
-	Timezone            string                    `json:"timezone"`
-	IsFree              bool                      `json:"is_free"`
-	Price               int                       `json:"price"`
-	VenueFee            int                       `json:"venue_fee"`
-	TotalFee            int                       `json:"total_fee"`
-	PaymentMethods      []string                  `json:"payment_methods"`
-	BankCode            *string                   `json:"bank_code"`
-	BankAccount         *string                   `json:"bank_account"`
-	BankAccountName     *string                   `json:"bank_account_name"`
-	BankInfoAvailable   bool                      `json:"bank_info_available"`
-	AllowLeave          bool                      `json:"allow_leave"`
-	LeaveDeadlineHours  *int                      `json:"leave_deadline_hours"`
-	AllowMakeup         bool                      `json:"allow_makeup"`
-	MakeupLimit         *int                      `json:"makeup_limit"`
-	MakeupValidDays     *int                      `json:"makeup_valid_days"`
-	AllowCancel         bool                      `json:"allow_cancel"`
-	CancelDeadlineHours *int                      `json:"cancel_deadline_hours"`
-	RulesLeave          string                    `json:"rules_leave"`
-	RulesMakeup         string                    `json:"rules_makeup"`
-	RulesCancellation   string                    `json:"rules_cancellation"`
-	RulesRefund         string                    `json:"rules_refund"`
-	RulesNoShow         string                    `json:"rules_noshow"`
-	EnrollmentDeadline  *time.Time                `json:"enrollment_deadline"`
-	Status              string                    `json:"status"`
-	Teachers            []TeacherResponse         `json:"teachers"`
-	SessionCount        int                       `json:"session_count"`
-	FirstSessionAt      *time.Time                `json:"first_session_at"`
-	LastSessionAt       *time.Time                `json:"last_session_at"`
-	NextSessionAt       *time.Time                `json:"next_session_at"`
-	Sessions            []SessionResponse         `json:"sessions,omitempty"`
-	CanManage           bool                      `json:"can_manage,omitempty"`
-	MyEnrollmentID      *string                   `json:"my_enrollment_id,omitempty"`
-	ParticipantStats    *ParticipantStatsResponse `json:"participant_stats,omitempty"`
-	CreatedAt           time.Time                 `json:"created_at"`
+	ID                  string                      `json:"id"`
+	OwnerType           string                      `json:"owner_type"`
+	CoachID             *string                     `json:"coach_id"`
+	GroupID             *string                     `json:"group_id"`
+	OwnerName           string                      `json:"owner_name"`
+	Title               string                      `json:"title"`
+	Description         string                      `json:"description"`
+	TeachingContent     string                      `json:"teaching_content"`
+	SportID             string                      `json:"sport_id"`
+	SportName           string                      `json:"sport_name"`
+	CourseType          string                      `json:"course_type"`
+	Capacity            int                         `json:"capacity"`
+	EnrolledCount       int                         `json:"enrolled_count"`
+	RemainingSeats      int                         `json:"remaining_seats"`
+	VenueName           string                      `json:"venue_name"`
+	LocationID          *string                     `json:"location_id"`
+	Timezone            string                      `json:"timezone"`
+	IsFree              bool                        `json:"is_free"`
+	Price               int                         `json:"price"`
+	VenueFee            int                         `json:"venue_fee"`
+	TotalFee            int                         `json:"total_fee"`
+	PaymentMethods      []string                    `json:"payment_methods"`
+	BankCode            *string                     `json:"bank_code"`
+	BankAccount         *string                     `json:"bank_account"`
+	BankAccountName     *string                     `json:"bank_account_name"`
+	BankInfoAvailable   bool                        `json:"bank_info_available"`
+	AllowLeave          bool                        `json:"allow_leave"`
+	LeaveDeadlineHours  *int                        `json:"leave_deadline_hours"`
+	AllowMakeup         bool                        `json:"allow_makeup"`
+	MakeupLimit         *int                        `json:"makeup_limit"`
+	MakeupValidDays     *int                        `json:"makeup_valid_days"`
+	AllowCancel         bool                        `json:"allow_cancel"`
+	CancelDeadlineHours *int                        `json:"cancel_deadline_hours"`
+	RulesLeave          string                      `json:"rules_leave"`
+	RulesMakeup         string                      `json:"rules_makeup"`
+	RulesCancellation   string                      `json:"rules_cancellation"`
+	RulesRefund         string                      `json:"rules_refund"`
+	RulesNoShow         string                      `json:"rules_noshow"`
+	EnrollmentDeadline  *time.Time                  `json:"enrollment_deadline"`
+	Status              string                      `json:"status"`
+	Teachers            []TeacherResponse           `json:"teachers"`
+	SessionCount        int                         `json:"session_count"`
+	FirstSessionAt      *time.Time                  `json:"first_session_at"`
+	LastSessionAt       *time.Time                  `json:"last_session_at"`
+	NextSessionAt       *time.Time                  `json:"next_session_at"`
+	Sessions            []SessionResponse           `json:"sessions,omitempty"`
+	CanManage           bool                        `json:"can_manage,omitempty"`
+	MyEnrollmentID      *string                     `json:"my_enrollment_id,omitempty"`
+	MyChildEnrollments  []MyChildEnrollmentResponse `json:"my_child_enrollments,omitempty"`
+	ParticipantStats    *ParticipantStatsResponse   `json:"participant_stats,omitempty"`
+	CreatedAt           time.Time                   `json:"created_at"`
 }
 
 func utcPtr(t *time.Time) *time.Time {
@@ -329,6 +354,10 @@ func NewCourseResponse(c *course.Course) CourseResponse {
 	if resp.PaymentMethods == nil {
 		resp.PaymentMethods = []string{}
 	}
+	for _, m := range c.MyChildren {
+		resp.MyChildEnrollments = append(resp.MyChildEnrollments,
+			MyChildEnrollmentResponse{EnrollmentID: m.EnrollmentID, ChildID: m.ChildID, Name: m.Name})
+	}
 	for _, s := range c.Sessions {
 		resp.Sessions = append(resp.Sessions, NewSessionResponse(s))
 	}
@@ -368,12 +397,16 @@ type StudentResponse struct {
 	LineID          *string `json:"line_id"`
 	SkillLevel      *int    `json:"skill_level"`
 	SkillLabel      *string `json:"skill_label"`
+	// Child and GuardianName are null unless a child attends.
+	Child        *ChildRefResponse `json:"child"`
+	GuardianName *string           `json:"guardian_name"`
 }
 
 type EnrollmentResponse struct {
 	ID            string                    `json:"id"`
 	CourseID      string                    `json:"course_id"`
 	UserID        string                    `json:"user_id"`
+	ChildID       *string                   `json:"child_id"`
 	Status        string                    `json:"status"`
 	PaymentStatus string                    `json:"payment_status"`
 	PaymentMethod *string                   `json:"payment_method"`
@@ -390,7 +423,7 @@ type EnrollmentResponse struct {
 
 func NewEnrollmentResponse(e *course.Enrollment) EnrollmentResponse {
 	resp := EnrollmentResponse{
-		ID: e.ID, CourseID: e.CourseID, UserID: e.UserID, Status: e.Status, PaymentStatus: e.PaymentStatus,
+		ID: e.ID, CourseID: e.CourseID, UserID: e.UserID, ChildID: e.ChildID, Status: e.Status, PaymentStatus: e.PaymentStatus,
 		PaymentMethod: e.PaymentMethod, Price: e.Price, VenueFee: e.VenueFee, AmountDue: e.AmountDue,
 		CancelSource: e.CancelSource, CancelledAt: utcPtr(e.CancelledAt), CreatedAt: e.CreatedAt.UTC(),
 		Attendance: AttendanceSummaryResponse{Present: e.Attendance.Present, Absent: e.Attendance.Absent, Leave: e.Attendance.Leave},
@@ -406,6 +439,7 @@ func NewEnrollmentResponse(e *course.Enrollment) EnrollmentResponse {
 		resp.Student = StudentResponse{
 			UserID: e.Student.UserID, DisplayName: e.Student.DisplayName, Avatar: avatar, AvatarThumbnail: thumb,
 			Phone: e.Student.Phone, LineID: e.Student.LineID, SkillLevel: e.Student.SkillLevel, SkillLabel: e.Student.SkillLabel,
+			Child: newChildRef(e.Student.Child), GuardianName: e.Student.GuardianName,
 		}
 	}
 	return resp

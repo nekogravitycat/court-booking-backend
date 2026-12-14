@@ -149,7 +149,7 @@ func (h *Handler) Enroll(c *gin.Context) {
 	if c.Request.ContentLength != 0 && !request.BindJSON(c, &req) {
 		return
 	}
-	e, err := h.service.Enroll(c.Request.Context(), uri.ID, auth.GetUserID(c), req.PaymentMethod)
+	e, err := h.service.Enroll(c.Request.Context(), uri.ID, auth.GetUserID(c), req.PaymentMethod, req.ChildID)
 	if err != nil {
 		response.Error(c, err)
 		return

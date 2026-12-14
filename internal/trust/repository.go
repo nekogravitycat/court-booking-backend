@@ -646,8 +646,9 @@ func (r *pgxRepository) Impact(ctx context.Context, coachID string) (*Suspension
 		return nil, err
 	}
 
-	rows, err = r.pool.Query(ctx, `SELECT e.id, c.id, c.title, u.id, COALESCE(u.display_name, u.username), e.payment_status, e.amount_due
+	rows, err = r.pool.Query(ctx, `SELECT e.id, c.id, c.title, u.id, COALESCE(ch.name, u.display_name, u.username), e.payment_status, e.amount_due
 		FROM public.enrollments e JOIN public.courses c ON c.id = e.course_id JOIN public.users u ON u.id = e.user_id
+		LEFT JOIN public.children ch ON ch.id = e.child_id
 		WHERE e.course_id = ANY($1::uuid[]) AND e.status = 'active' ORDER BY c.title, e.created_at, e.id`, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list affected enrollments failed: %w", err)

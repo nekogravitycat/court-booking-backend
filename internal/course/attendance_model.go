@@ -72,8 +72,9 @@ type LeaveRequest struct {
 	ID              string
 	SessionID       string
 	EnrollmentID    string
-	StudentID       string
-	StudentName     string
+	StudentID       string // The account holding the enrollment
+	ChildID         *string
+	StudentName     string // The attendee: the child's name on a child's enrollment
 	CourseID        string
 	CourseTitle     string
 	SessionStartAt  time.Time
@@ -114,6 +115,8 @@ type RosterEntry struct {
 	EnrollmentID string
 	UserID       string
 	DisplayName  string
+	Child        *ChildInfo
+	GuardianName *string
 	Avatar       *string
 	Phone        *string
 	LineID       *string

@@ -192,10 +192,10 @@ func (s *paymentService) ReviewReport(ctx context.Context, id string, v Viewer, 
 	}
 	if approve {
 		s.notify(ctx, t.StudentID, NotifTransferApproved, "Payment confirmed",
-			"Your transfer for \""+t.CourseTitle+"\" was confirmed.", RefTransferReport, t.ID)
+			"Your transfer for "+courseLabel(t.CourseTitle, t.ChildName)+" was confirmed.", RefTransferReport, t.ID)
 	} else {
 		s.notify(ctx, t.StudentID, NotifTransferRejected, "Transfer not confirmed",
-			"Your transfer report for \""+t.CourseTitle+"\" was not confirmed: "+note+". You can submit a new report.", RefTransferReport, t.ID)
+			"Your transfer report for "+courseLabel(t.CourseTitle, t.ChildName)+" was not confirmed: "+note+". You can submit a new report.", RefTransferReport, t.ID)
 	}
 	return t, nil
 }
@@ -216,8 +216,15 @@ func (s *paymentService) SetPayment(ctx context.Context, enrollmentID string, v 
 		return nil, err
 	}
 	s.notify(ctx, e.UserID, NotifPaymentUpdated, "Payment status updated",
-		"Your payment for \""+e.Course.Title+"\" is now marked "+to+".", RefEnrollment, e.ID)
+		"Your payment for "+courseLabel(e.Course.Title, childName(e))+" is now marked "+to+".", RefEnrollment, e.ID)
 	return out, nil
+}
+
+func childName(e *Enrollment) *string {
+	if e.Student == nil || e.Student.Child == nil {
+		return nil
+	}
+	return &e.Student.Child.Name
 }
 
 // autoCancelAllowed reports whether a student may cancel on their own: the
@@ -293,7 +300,7 @@ func (s *paymentService) RequestCancellation(ctx context.Context, enrollmentID s
 			req.StudentName+" asked to cancel \""+req.CourseTitle+"\": "+reason, RefCancellation, req.ID)
 	default:
 		s.notify(ctx, e.UserID, NotifCancellationRequest, "Cancellation requested by the coach",
-			"The coach filed a cancellation for \""+req.CourseTitle+"\": "+reason, RefCancellation, req.ID)
+			"The coach filed a cancellation for "+courseLabel(req.CourseTitle, req.ChildName)+": "+reason, RefCancellation, req.ID)
 	}
 	return req, nil
 }
@@ -348,7 +355,7 @@ func (s *paymentService) ResolveCancellation(ctx context.Context, id string, v V
 		return nil, err
 	}
 
-	msg := "Your request for \"" + req.CourseTitle + "\" was resolved: " + in.Resolution
+	msg := "Your request for " + courseLabel(req.CourseTitle, req.ChildName) + " was resolved: " + in.Resolution
 	if in.Resolution == ResolutionRefunded && req.RefundAmount != nil {
 		msg += " (NT$" + strconv.Itoa(*req.RefundAmount) + ")"
 	}

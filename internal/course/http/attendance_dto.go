@@ -8,7 +8,9 @@ import (
 )
 
 type LeaveRequestBody struct {
-	Reason string `json:"reason" binding:"max=200"`
+	// EnrollmentID picks the attendee when the caller holds several enrollments for the session.
+	EnrollmentID string `json:"enrollment_id" binding:"omitempty,uuid"`
+	Reason       string `json:"reason" binding:"max=200"`
 }
 
 type MakeupSelectionBody struct {
@@ -35,6 +37,7 @@ type LeaveResponse struct {
 	ID             string            `json:"id"`
 	SessionID      string            `json:"session_id"`
 	EnrollmentID   string            `json:"enrollment_id"`
+	ChildID        *string           `json:"child_id"`
 	Student        PersonRef         `json:"student"`
 	CourseID       string            `json:"course_id"`
 	CourseTitle    string            `json:"course_title"`
@@ -48,7 +51,7 @@ type LeaveResponse struct {
 
 func NewLeaveResponse(l *course.LeaveRequest) LeaveResponse {
 	resp := LeaveResponse{
-		ID: l.ID, SessionID: l.SessionID, EnrollmentID: l.EnrollmentID, Student: PersonRef{ID: l.StudentID, Name: l.StudentName},
+		ID: l.ID, SessionID: l.SessionID, EnrollmentID: l.EnrollmentID, ChildID: l.ChildID, Student: PersonRef{ID: l.StudentID, Name: l.StudentName},
 		CourseID: l.CourseID, CourseTitle: l.CourseTitle, SessionStartAt: l.SessionStartAt.UTC(), SessionEndAt: l.SessionEndAt.UTC(),
 		Reason: l.Reason, Status: l.Status, CreatedAt: l.CreatedAt.UTC(),
 	}
@@ -93,19 +96,21 @@ func NewMakeupOptionsResponse(el course.MakeupEligibility, opts []*course.Makeup
 }
 
 type RosterEntryResponse struct {
-	EnrollmentID    string     `json:"enrollment_id"`
-	UserID          string     `json:"user_id"`
-	DisplayName     string     `json:"display_name"`
-	Avatar          *string    `json:"avatar"`
-	AvatarThumbnail *string    `json:"avatar_thumbnail"`
-	Phone           *string    `json:"phone"`
-	LineID          *string    `json:"line_id"`
-	SkillLevel      *int       `json:"skill_level"`
-	SkillLabel      *string    `json:"skill_label"`
-	Kind            string     `json:"kind"`
-	Status          string     `json:"status"`
-	MarkedAt        *time.Time `json:"marked_at"`
-	FromCourse      *string    `json:"from_course"`
+	EnrollmentID    string            `json:"enrollment_id"`
+	UserID          string            `json:"user_id"`
+	DisplayName     string            `json:"display_name"`
+	Avatar          *string           `json:"avatar"`
+	AvatarThumbnail *string           `json:"avatar_thumbnail"`
+	Phone           *string           `json:"phone"`
+	LineID          *string           `json:"line_id"`
+	Child           *ChildRefResponse `json:"child"`
+	GuardianName    *string           `json:"guardian_name"`
+	SkillLevel      *int              `json:"skill_level"`
+	SkillLabel      *string           `json:"skill_label"`
+	Kind            string            `json:"kind"`
+	Status          string            `json:"status"`
+	MarkedAt        *time.Time        `json:"marked_at"`
+	FromCourse      *string           `json:"from_course"`
 }
 
 type SessionRefResponse struct {
@@ -133,7 +138,7 @@ func NewRosterResponse(s *course.SessionInfo, entries []*course.RosterEntry) Ros
 		avatar, thumb := file.URLs(e.Avatar)
 		resp.Items[i] = RosterEntryResponse{
 			EnrollmentID: e.EnrollmentID, UserID: e.UserID, DisplayName: e.DisplayName, Avatar: avatar, AvatarThumbnail: thumb,
-			Phone: e.Phone, LineID: e.LineID, SkillLevel: e.SkillLevel, SkillLabel: e.SkillLabel, Kind: e.Kind, Status: e.Status,
+			Phone: e.Phone, LineID: e.LineID, Child: newChildRef(e.Child), GuardianName: e.GuardianName, SkillLevel: e.SkillLevel, SkillLabel: e.SkillLabel, Kind: e.Kind, Status: e.Status,
 			MarkedAt: utcPtr(e.MarkedAt), FromCourse: e.FromCourse,
 		}
 	}

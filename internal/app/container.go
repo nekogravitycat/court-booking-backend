@@ -9,6 +9,7 @@ import (
 	"github.com/nekogravitycat/court-booking-backend/internal/api"
 	"github.com/nekogravitycat/court-booking-backend/internal/auth"
 	"github.com/nekogravitycat/court-booking-backend/internal/booking"
+	"github.com/nekogravitycat/court-booking-backend/internal/child"
 	"github.com/nekogravitycat/court-booking-backend/internal/coach"
 	"github.com/nekogravitycat/court-booking-backend/internal/course"
 	"github.com/nekogravitycat/court-booking-backend/internal/favorite"
@@ -114,6 +115,9 @@ func NewContainer(cfg Config) *Container {
 	coachService := coach.NewService(coach.NewPgxRepository(cfg.DBPool), fileService, notificationService)
 	coachGroupService := coach.NewGroupService(coach.NewPgxGroupRepository(cfg.DBPool), coachService, notificationService)
 
+	// Child Module (a user's children, enrolled in courses by their guardian)
+	childService := child.NewService(child.NewPgxRepository(cfg.DBPool), sportsService, skillLevelService)
+
 	// Course Module (courses, sessions, enrollments)
 	courseRepo := course.NewPgxRepository(cfg.DBPool)
 	courseService := course.NewService(courseRepo, coachService, coachGroupService, skillLevelService, notificationService)
@@ -147,6 +151,7 @@ func NewContainer(cfg Config) *Container {
 		FavoriteService:     favoriteService,
 		CoachService:        coachService,
 		CoachGroupService:   coachGroupService,
+		ChildService:        childService,
 		CourseService:       courseService,
 		PaymentService:      paymentService,
 		AttendanceService:   attendanceService,

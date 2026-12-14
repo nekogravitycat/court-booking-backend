@@ -19,7 +19,7 @@ func (h *Handler) RequestLeave(c *gin.Context) {
 	if c.Request.ContentLength != 0 && !request.BindJSON(c, &req) {
 		return
 	}
-	l, err := h.attendance.RequestLeave(c.Request.Context(), uri.ID, auth.GetUserID(c), req.Reason)
+	l, err := h.attendance.RequestLeave(c.Request.Context(), uri.ID, auth.GetUserID(c), req.EnrollmentID, req.Reason)
 	if err != nil {
 		response.Error(c, err)
 		return

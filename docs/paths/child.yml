@@ -1,0 +1,155 @@
+children:
+  get:
+    tags: [Me]
+    summary: 取得自己登記的小孩
+    description: "一次回傳全部 (單頁，最多 10 位)，不含已刪除的。"
+    operationId: listMyChildren
+    security:
+      - bearerAuth: []
+    responses:
+      "200":
+        description: OK
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, page, page_size, total]
+              properties:
+                items:
+                  type: array
+                  items: { $ref: "../components/schemas/child.yml#/ChildResponse" }
+                page: { type: integer }
+                page_size: { type: integer }
+                total: { type: integer }
+      "401": { description: Unauthorized }
+  post:
+    tags: [Me]
+    summary: 登記小孩
+    operationId: createMyChild
+    security:
+      - bearerAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: "../components/schemas/child.yml#/CreateChildRequest" }
+    responses:
+      "201":
+        description: Created
+        content:
+          application/json:
+            schema: { $ref: "../components/schemas/child.yml#/ChildResponse" }
+      "400": { description: 欄位不合法 }
+      "401": { description: Unauthorized }
+      "409": { description: 已達 10 位上限 }
+
+childDetail:
+  parameters:
+    - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  get:
+    tags: [Me]
+    summary: 取得小孩資料
+    operationId: getMyChild
+    security:
+      - bearerAuth: []
+    responses:
+      "200":
+        description: OK
+        content:
+          application/json:
+            schema: { $ref: "../components/schemas/child.yml#/ChildResponse" }
+      "404": { description: 找不到 (含他人的小孩與已刪除者) }
+  patch:
+    tags: [Me]
+    summary: 修改小孩資料
+    operationId: updateMyChild
+    security:
+      - bearerAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: "../components/schemas/child.yml#/UpdateChildRequest" }
+    responses:
+      "200":
+        description: OK
+        content:
+          application/json:
+            schema: { $ref: "../components/schemas/child.yml#/ChildResponse" }
+      "400": { description: 欄位不合法 }
+      "404": { description: 找不到 }
+  delete:
+    tags: [Me]
+    summary: 刪除小孩
+    description: "軟刪除，過去的報名紀錄仍保留姓名。還有未結束課程的有效報名時不能刪除。"
+    operationId: deleteMyChild
+    security:
+      - bearerAuth: []
+    responses:
+      "204": { description: Deleted }
+      "404": { description: 找不到 }
+      "409": { description: 尚有進行中的報名，請先取消 }
+
+childSkillLevels:
+  parameters:
+    - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+  get:
+    tags: [Me]
+    summary: 取得小孩的各運動程度
+    operationId: listMyChildSkillLevels
+    security:
+      - bearerAuth: []
+    responses:
+      "200":
+        description: OK
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items, page, page_size, total]
+              properties:
+                items:
+                  type: array
+                  items: { $ref: "../components/schemas/user.yml#/SportSkillLevelResponse" }
+                page: { type: integer }
+                page_size: { type: integer }
+                total: { type: integer }
+      "404": { description: 找不到小孩 }
+
+childSportSkillLevel:
+  parameters:
+    - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    - { name: sport_id, in: path, required: true, schema: { type: string, format: uuid } }
+  put:
+    tags: [Me]
+    summary: 設定或取代小孩的運動程度
+    description: "規則同 /me/skill-levels：運動須啟用，程度須為該運動已定義且啟用者。"
+    operationId: setMyChildSkillLevel
+    security:
+      - bearerAuth: []
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [skill_level]
+            properties:
+              skill_level: { type: integer, minimum: 1, maximum: 100 }
+    responses:
+      "200":
+        description: OK
+        content:
+          application/json:
+            schema: { $ref: "../components/schemas/user.yml#/SportSkillLevelResponse" }
+      "400": { description: 程度或運動不合法 }
+      "404": { description: 找不到小孩或運動 }
+  delete:
+    tags: [Me]
+    summary: 移除小孩的運動程度
+    operationId: deleteMyChildSkillLevel
+    security:
+      - bearerAuth: []
+    responses:
+      "204": { description: Deleted }
+      "404": { description: 找不到小孩，或尚未設定 }

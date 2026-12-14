@@ -352,6 +352,18 @@ paths:
   /me/skill-levels/{sport_id}:
     $ref: "./paths/me.yml#/sportSkillLevel"
 
+  /me/children:
+    $ref: "./paths/child.yml#/children"
+
+  /me/children/{id}:
+    $ref: "./paths/child.yml#/childDetail"
+
+  /me/children/{id}/skill-levels:
+    $ref: "./paths/child.yml#/childSkillLevels"
+
+  /me/children/{id}/skill-levels/{sport_id}:
+    $ref: "./paths/child.yml#/childSportSkillLevel"
+
   /me/skill-ratings:
     $ref: "./paths/skill_ratings.yml#/mySkillRatings"
 

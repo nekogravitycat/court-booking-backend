@@ -46,6 +46,7 @@ var (
 	ErrOwnCourse           = apperror.New(http.StatusForbidden, "teachers cannot enroll in their own course")
 	ErrPaymentMethod       = apperror.New(http.StatusBadRequest, "choose a payment method accepted by this course")
 	ErrCoachUnavailable    = apperror.New(http.StatusConflict, "the coach of this course is not available")
+	ErrEnrollmentRequired  = apperror.New(http.StatusBadRequest, "you hold several enrollments for this session; specify enrollment_id")
 	ErrEnrollmentForbidden = apperror.New(http.StatusForbidden, "you cannot view this enrollment")
 )
 
@@ -184,7 +185,8 @@ type Course struct {
 
 	// Viewer-specific fields, filled by the service.
 	CanManage         bool
-	MyEnrollmentID    *string
+	MyEnrollmentID    *string // The viewer's own seat, not a child's
+	MyChildren        []ChildEnrollment
 	ParticipantStats  *ParticipantStatsView
 	BankInfoAvailable bool
 }
@@ -204,11 +206,27 @@ type Session struct {
 	CancelReason *string
 }
 
+// ChildInfo identifies the child attending on a guardian's enrollment.
+type ChildInfo struct {
+	ID        string
+	Name      string
+	Gender    string
+	BirthDate time.Time
+}
+
+// ChildEnrollment is one of the viewer's children's active seats in a course.
+type ChildEnrollment struct {
+	EnrollmentID string
+	ChildID      string
+	Name         string
+}
+
 // Enrollment is a student's seat in a course.
 type Enrollment struct {
 	ID            string
 	CourseID      string
-	UserID        string
+	UserID        string  // The account that enrolled and pays
+	ChildID       *string // The attending child; nil when the account holder attends
 	Status        string
 	PaymentStatus string
 	PaymentMethod *string
@@ -237,15 +255,20 @@ type CourseBrief struct {
 	NextSessionAt *time.Time
 }
 
-// Student is the student's identity as shown to a course manager.
+// Student is the attendee as shown to a course manager. For a child's
+// enrollment DisplayName and the skill level are the child's, while UserID,
+// Phone and LineID are the guardian's contact details.
 type Student struct {
 	UserID      string
 	DisplayName string
-	Avatar      *string
-	Phone       *string
-	LineID      *string
-	SkillLevel  *int
-	SkillLabel  *string
+	Child       *ChildInfo
+	// GuardianName is set only for a child's enrollment.
+	GuardianName *string
+	Avatar       *string
+	Phone        *string
+	LineID       *string
+	SkillLevel   *int
+	SkillLabel   *string
 }
 
 // ParticipantStatsView is the anonymous roster summary shown publicly.

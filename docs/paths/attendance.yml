@@ -10,6 +10,7 @@ sessionLeave:
       - 課程 `allow_leave` 須為 true (409)。
       - 須在 `leave_deadline_hours` 之前提出 (409)。
       - 只有該場次的正式學員可請假 (其他人 404)；同一場次只能請假一次 (409)。
+      - 同一帳號在該課程有多筆報名時，須帶 `enrollment_id` 指定是誰 (未帶回 400)。
       - 已被教練標記出席 / 缺席的場次不可請假。
       會通知授課教練 (leave_requested)。
     security:

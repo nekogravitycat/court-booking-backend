@@ -105,6 +105,10 @@ func (s *service) CreateReview(ctx context.Context, enrollmentID, userID string,
 		return nil, err
 	}
 
+	// A coach may enroll their own child, but that seat cannot review the course's coaches.
+	if e.ChildID != nil && teaches(c, userID) {
+		return nil, ErrReviewOwnCourse
+	}
 	coachID, err := pickTeacher(c, in.CoachID)
 	if err != nil {
 		return nil, err
@@ -134,6 +138,14 @@ func enrollmentErr(err error) error {
 		return ErrEnrollmentMissing
 	}
 	return err
+}
+
+// teaches reports whether the user teaches or created the course.
+func teaches(c *course.Course, userID string) bool {
+	if (c.CoachID != nil && *c.CoachID == userID) || (c.CreatedBy != nil && *c.CreatedBy == userID) {
+		return true
+	}
+	return slices.ContainsFunc(c.Teachers, func(t course.Teacher) bool { return t.UserID == userID })
 }
 
 // pickTeacher resolves which coach a review or complaint is about.
@@ -230,6 +242,10 @@ func (s *service) CreateComplaint(ctx context.Context, userID string, in Complai
 			if err == ErrCoachRequired {
 				return nil, ErrTargetRequired
 			}
+			return nil, ErrInvalidTarget
+		}
+		// A coach whose child attends cannot complain about themselves.
+		if target == userID {
 			return nil, ErrInvalidTarget
 		}
 	} else {

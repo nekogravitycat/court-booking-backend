@@ -100,7 +100,9 @@ type Service interface {
 	AddSession(ctx context.Context, courseID string, v Viewer, in SessionInput) (*Session, error)
 	UpdateSession(ctx context.Context, courseID, sessionID string, v Viewer, in SessionUpdate) (*Session, error)
 
-	Enroll(ctx context.Context, courseID, userID string, method *string) (*Enrollment, error)
+	// Enroll takes a seat for the account holder (childID nil) or for one of
+	// their children.
+	Enroll(ctx context.Context, courseID, userID string, method, childID *string) (*Enrollment, error)
 	ListEnrollments(ctx context.Context, courseID string, v Viewer, f EnrollmentFilter) ([]*Enrollment, int, error)
 	ListMyEnrollments(ctx context.Context, userID string, f EnrollmentFilter) ([]*Enrollment, int, error)
 	GetEnrollment(ctx context.Context, id string, v Viewer) (*Enrollment, error)
@@ -382,17 +384,15 @@ func (s *service) Get(ctx context.Context, id string, v Viewer) (*Course, error)
 		return nil, err
 	}
 
-	// Bank details are shown to managers and enrolled students only.
+	// Bank details are shown to managers and to accounts holding a seat (their own or a child's).
 	enrolled := false
 	if v.UserID != "" {
-		mine, _, err := s.repo.ListEnrollments(ctx, EnrollmentFilter{CourseID: id, UserID: v.UserID, Status: EnrollActive, PageSize: 1})
+		own, children, err := s.repo.ViewerEnrollments(ctx, id, v.UserID)
 		if err != nil {
 			return nil, err
 		}
-		if len(mine) > 0 {
-			enrolled = true
-			c.MyEnrollmentID = &mine[0].ID
-		}
+		c.MyEnrollmentID, c.MyChildren = own, children
+		enrolled = own != nil || len(children) > 0
 	}
 	c.BankInfoAvailable = c.BankCode != nil && c.BankAccount != nil
 	if !c.CanManage && !enrolled {
@@ -601,7 +601,13 @@ func (s *service) cancel(ctx context.Context, c *Course, v Viewer) (*Course, err
 	if err != nil {
 		return nil, err
 	}
+	// A guardian holding several seats is told once.
+	told := make(map[string]bool, len(cancelled))
 	for _, e := range cancelled {
+		if told[e.UserID] {
+			continue
+		}
+		told[e.UserID] = true
 		s.notify(ctx, e.UserID, NotifCourseCancelled, "Course cancelled",
 			"The course \""+c.Title+"\" was cancelled by the coach. Contact the coach about any refund.", RefCourse, c.ID)
 	}
@@ -715,11 +721,11 @@ func (s *service) notifySessionChange(ctx context.Context, courseID string, sess
 		"A session of \""+c.Title+"\" moved to "+when+".", RefSession, sess.ID)
 }
 
-func (s *service) Enroll(ctx context.Context, courseID, userID string, method *string) (*Enrollment, error) {
+func (s *service) Enroll(ctx context.Context, courseID, userID string, method, childID *string) (*Enrollment, error) {
 	if _, err := uuid.Parse(courseID); err != nil {
 		return nil, ErrNotFound
 	}
-	e, err := s.repo.Enroll(ctx, courseID, userID, method)
+	e, err := s.repo.Enroll(ctx, courseID, userID, method, childID)
 	if err != nil {
 		return nil, err
 	}

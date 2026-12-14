@@ -32,8 +32,10 @@ type LeaveContext struct {
 type AttendanceRepository interface {
 	GetSession(ctx context.Context, id string) (*SessionInfo, error)
 	// ExpectedEnrollment returns the user's active enrollment that expects to
-	// attend the session as a regular student (ErrNotInRoster otherwise).
-	ExpectedEnrollment(ctx context.Context, sessionID, userID string) (string, error)
+	// attend the session as a regular student (ErrNotInRoster otherwise). An
+	// empty enrollmentID is allowed only when the user holds a single such
+	// enrollment (ErrEnrollmentRequired otherwise).
+	ExpectedEnrollment(ctx context.Context, sessionID, userID, enrollmentID string) (string, error)
 
 	CreateLeave(ctx context.Context, sessionID, enrollmentID, reason string) (*LeaveRequest, error)
 	GetLeaveContext(ctx context.Context, id string) (*LeaveContext, error)
@@ -75,25 +77,33 @@ func (r *pgxAttendanceRepository) GetSession(ctx context.Context, id string) (*S
 	return &s, nil
 }
 
-func (r *pgxAttendanceRepository) ExpectedEnrollment(ctx context.Context, sessionID, userID string) (string, error) {
-	var id string
-	err := r.pool.QueryRow(ctx, `SELECT e.id FROM public.enrollments e JOIN public.course_sessions s ON s.course_id = e.course_id
-		WHERE s.id = $1 AND e.user_id = $2 AND e.status = 'active' AND e.created_at < s.start_at`, sessionID, userID).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotInRoster
-	}
+func (r *pgxAttendanceRepository) ExpectedEnrollment(ctx context.Context, sessionID, userID, enrollmentID string) (string, error) {
+	rows, err := r.pool.Query(ctx, `SELECT e.id FROM public.enrollments e JOIN public.course_sessions s ON s.course_id = e.course_id
+		WHERE s.id = $1 AND e.user_id = $2 AND e.status = 'active' AND e.created_at < s.start_at
+		AND ($3 = '' OR e.id::text = lower($3)) LIMIT 2`, sessionID, userID, enrollmentID)
 	if err != nil {
 		return "", fmt.Errorf("find expected enrollment failed: %w", err)
 	}
-	return id, nil
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return "", fmt.Errorf("scan expected enrollment failed: %w", err)
+	}
+	switch len(ids) {
+	case 0:
+		return "", ErrNotInRoster
+	case 1:
+		return ids[0], nil
+	}
+	return "", ErrEnrollmentRequired
 }
 
-const leaveColumns = `l.id, l.session_id, l.enrollment_id, e.user_id, COALESCE(u.display_name, u.username), c.id, c.title,
+const leaveColumns = `l.id, l.session_id, l.enrollment_id, e.user_id, e.child_id, COALESCE(ch.name, u.display_name, u.username), c.id, c.title,
 	s.start_at, s.end_at, l.reason, l.status, l.makeup_session_id, ms.start_at, mc.title, l.created_at`
 
 const leaveFrom = ` FROM public.leave_requests l
 	JOIN public.enrollments e ON e.id = l.enrollment_id
 	JOIN public.users u ON u.id = e.user_id
+	LEFT JOIN public.children ch ON ch.id = e.child_id
 	JOIN public.course_sessions s ON s.id = l.session_id
 	JOIN public.courses c ON c.id = s.course_id
 	LEFT JOIN public.course_sessions ms ON ms.id = l.makeup_session_id
@@ -101,7 +111,7 @@ const leaveFrom = ` FROM public.leave_requests l
 
 func scanLeave(row pgx.Row, extra ...any) (*LeaveRequest, error) {
 	var l LeaveRequest
-	dest := append([]any{&l.ID, &l.SessionID, &l.EnrollmentID, &l.StudentID, &l.StudentName, &l.CourseID, &l.CourseTitle,
+	dest := append([]any{&l.ID, &l.SessionID, &l.EnrollmentID, &l.StudentID, &l.ChildID, &l.StudentName, &l.CourseID, &l.CourseTitle,
 		&l.SessionStartAt, &l.SessionEndAt, &l.Reason, &l.Status, &l.MakeupSessionID, &l.MakeupStartAt, &l.MakeupCourse, &l.CreatedAt}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
@@ -213,7 +223,8 @@ func (r *pgxAttendanceRepository) DeleteLeave(ctx context.Context, id string) er
 // optionsSQL selects sessions a student may attend as a make-up guest: another
 // class of the same owner and sport, upcoming, with a free seat, that the
 // student does not already attend. $1 course to exclude, $2 sport, $3 owner
-// coach, $4 owner group, $5 latest start (nullable), $6 enrollment, $7 user.
+// coach, $4 owner group, $5 latest start (nullable), $6 enrollment, $7 user,
+// $8 child (NULL when the account holder attends).
 const optionsSQL = `SELECT s.id, c.id, c.title, COALESCE(g.name, COALESCE(u.display_name, u.username)), s.start_at, s.end_at,
 	c.timezone, c.venue_name, (c.capacity - reg.n - mk.n)
 	FROM public.course_sessions s
@@ -230,15 +241,15 @@ const optionsSQL = `SELECT s.id, c.id, c.title, COALESCE(g.name, COALESCE(u.disp
 	AND ($5::timestamptz IS NULL OR s.start_at <= $5::timestamptz)
 	AND NOT EXISTS (SELECT 1 FROM public.session_attendances sa WHERE sa.session_id = s.id AND sa.enrollment_id = $6::uuid)
 	AND NOT EXISTS (SELECT 1 FROM public.enrollments e2 WHERE e2.course_id = c.id AND e2.user_id = $7::uuid
-		AND e2.status = 'active' AND e2.created_at < s.start_at)
+		AND e2.child_id IS NOT DISTINCT FROM $8::uuid AND e2.status = 'active' AND e2.created_at < s.start_at)
 	AND (c.capacity - reg.n - mk.n) > 0
 	AND ` + ownerAvailableSQL
 
 func queryOptions(ctx context.Context, q querier, lc *LeaveContext, validUntil *time.Time, onlySession string) ([]*MakeupOption, error) {
 	sql := optionsSQL
-	args := []any{lc.Leave.CourseID, lc.SportID, lc.CoachID, lc.GroupID, validUntil, lc.Leave.EnrollmentID, lc.Leave.StudentID}
+	args := []any{lc.Leave.CourseID, lc.SportID, lc.CoachID, lc.GroupID, validUntil, lc.Leave.EnrollmentID, lc.Leave.StudentID, lc.Leave.ChildID}
 	if onlySession != "" {
-		sql += " AND s.id = $8::uuid"
+		sql += " AND s.id = $9::uuid"
 		args = append(args, onlySession)
 	}
 	sql += " ORDER BY s.start_at, s.id"
@@ -390,7 +401,7 @@ func (r *pgxAttendanceRepository) CancelMakeup(ctx context.Context, leaveID stri
 	return l, nil
 }
 
-const rosterSQL = `SELECT e.id, u.id, COALESCE(u.display_name, u.username), u.avatar, u.phone, u.line_id, usl.skill_level, sl.label,
+const rosterSQL = `SELECT e.id, u.id, ` + attendeeColumns + `, u.phone, u.line_id, ` + attendeeLevel + `, sl.label,
 	m.kind, sa.status, sa.marked_at, fc.title
 	FROM (
 		SELECT e.id AS enrollment_id, 'regular'::text AS kind FROM public.enrollments e JOIN public.course_sessions s ON s.course_id = e.course_id
@@ -406,9 +417,11 @@ const rosterSQL = `SELECT e.id, u.id, COALESCE(u.display_name, u.username), u.av
 	JOIN public.courses tc ON tc.id = s.course_id
 	LEFT JOIN public.session_attendances sa ON sa.session_id = s.id AND sa.enrollment_id = e.id
 	LEFT JOIN public.user_skill_levels usl ON usl.user_id = e.user_id AND usl.sport_id = tc.sport_id
-	LEFT JOIN public.skill_levels sl ON sl.sport_id = usl.sport_id AND sl.level = usl.skill_level
+	LEFT JOIN public.children ch ON ch.id = e.child_id
+	LEFT JOIN public.child_skill_levels csl ON csl.child_id = e.child_id AND csl.sport_id = tc.sport_id
+	LEFT JOIN public.skill_levels sl ON sl.sport_id = tc.sport_id AND sl.level = ` + attendeeLevel + `
 	LEFT JOIN public.courses fc ON fc.id = e.course_id AND m.kind = 'makeup'
-	ORDER BY (m.kind = 'makeup'), u.display_name, e.id`
+	ORDER BY (m.kind = 'makeup'), COALESCE(ch.name, u.display_name), e.id`
 
 func (r *pgxAttendanceRepository) Roster(ctx context.Context, sessionID string) ([]*RosterEntry, error) {
 	rows, err := r.pool.Query(ctx, rosterSQL, sessionID)
@@ -418,22 +431,35 @@ func (r *pgxAttendanceRepository) Roster(ctx context.Context, sessionID string) 
 	defer rows.Close()
 	out := []*RosterEntry{}
 	for rows.Next() {
-		var e RosterEntry
-		var kind, status *string
-		if err := rows.Scan(&e.EnrollmentID, &e.UserID, &e.DisplayName, &e.Avatar, &e.Phone, &e.LineID, &e.SkillLevel, &e.SkillLabel,
-			&kind, &status, &e.MarkedAt, &e.FromCourse); err != nil {
-			return nil, fmt.Errorf("scan roster failed: %w", err)
+		e, err := scanRosterEntry(rows)
+		if err != nil {
+			return nil, err
 		}
-		e.Kind, e.Status = KindRegular, AttPending
-		if kind != nil {
-			e.Kind = *kind
-		}
-		if status != nil {
-			e.Status = *status
-		}
-		out = append(out, &e)
+		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// scanRosterEntry scans one rosterSQL row, defaulting an unrecorded student to a pending regular one.
+func scanRosterEntry(row pgx.Row) (*RosterEntry, error) {
+	var e RosterEntry
+	var kind, status *string
+	var at attendeeScan
+	targets := []any{&e.EnrollmentID, &e.UserID}
+	targets = append(targets, at.targets(&e.DisplayName, &e.Avatar, &e.GuardianName)...)
+	targets = append(targets, &e.Phone, &e.LineID, &e.SkillLevel, &e.SkillLabel, &kind, &status, &e.MarkedAt, &e.FromCourse)
+	if err := row.Scan(targets...); err != nil {
+		return nil, fmt.Errorf("scan roster failed: %w", err)
+	}
+	e.Child = at.child()
+	e.Kind, e.Status = KindRegular, AttPending
+	if kind != nil {
+		e.Kind = *kind
+	}
+	if status != nil {
+		e.Status = *status
+	}
+	return &e, nil
 }
 
 func (r *pgxAttendanceRepository) MarkAttendance(ctx context.Context, sessionID, markerID string, recs []AttendanceRecord) error {
@@ -456,26 +482,14 @@ func (r *pgxAttendanceRepository) MarkAttendance(ctx context.Context, sessionID,
 	if err != nil {
 		return fmt.Errorf("list roster failed: %w", err)
 	}
-	type member struct{ kind, status string }
-	roster := map[string]member{}
+	roster := map[string]*RosterEntry{}
 	for rows.Next() {
-		var enrollmentID, userID, name string
-		var avatar, phone, line, label, from *string
-		var level *int
-		var markedAt *time.Time
-		var kind, status *string
-		if err := rows.Scan(&enrollmentID, &userID, &name, &avatar, &phone, &line, &level, &label, &kind, &status, &markedAt, &from); err != nil {
+		e, err := scanRosterEntry(rows)
+		if err != nil {
 			rows.Close()
-			return fmt.Errorf("scan roster failed: %w", err)
+			return err
 		}
-		m := member{kind: KindRegular, status: AttPending}
-		if kind != nil {
-			m.kind = *kind
-		}
-		if status != nil {
-			m.status = *status
-		}
-		roster[enrollmentID] = m
+		roster[e.EnrollmentID] = e
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -487,13 +501,13 @@ func (r *pgxAttendanceRepository) MarkAttendance(ctx context.Context, sessionID,
 		if !ok {
 			return ErrRecordNotInRoster
 		}
-		if m.status == AttLeave {
+		if m.Status == AttLeave {
 			return ErrOnLeave
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO public.session_attendances (session_id, enrollment_id, kind, status, marked_by, marked_at)
 			VALUES ($1, $2, $3, $4, $5, now())
 			ON CONFLICT (session_id, enrollment_id) DO UPDATE SET status = EXCLUDED.status, marked_by = EXCLUDED.marked_by, marked_at = now()`,
-			sessionID, rec.EnrollmentID, m.kind, rec.Status, nullableID(markerID)); err != nil {
+			sessionID, rec.EnrollmentID, m.Kind, rec.Status, nullableID(markerID)); err != nil {
 			return fmt.Errorf("record attendance failed: %w", err)
 		}
 	}
@@ -533,7 +547,7 @@ func (r *pgxAttendanceRepository) EnrollmentAttendance(ctx context.Context, enro
 }
 
 func (r *pgxAttendanceRepository) MakeupGuestIDs(ctx context.Context, sessionID string) ([]string, error) {
-	rows, err := r.pool.Query(ctx, `SELECT e.user_id FROM public.session_attendances sa JOIN public.enrollments e ON e.id = sa.enrollment_id
+	rows, err := r.pool.Query(ctx, `SELECT DISTINCT e.user_id FROM public.session_attendances sa JOIN public.enrollments e ON e.id = sa.enrollment_id
 		WHERE sa.session_id = $1 AND sa.kind = 'makeup'`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("list make-up guests failed: %w", err)

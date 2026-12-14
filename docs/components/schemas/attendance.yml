@@ -1,6 +1,7 @@
 LeaveRequestBody:
   type: object
   properties:
+    enrollment_id: { type: string, format: uuid, description: "同一場次有多筆自己的報名 (本人與小孩) 時必填" }
     reason: { type: string, maxLength: 200 }
 
 LeaveResponse:
@@ -9,6 +10,7 @@ LeaveResponse:
     id: { type: string, format: uuid }
     session_id: { type: string, format: uuid }
     enrollment_id: { type: string, format: uuid }
+    child_id: { type: string, format: uuid, nullable: true }
     student:
       type: object
       properties:
@@ -100,6 +102,8 @@ SessionRoster:
           avatar_thumbnail: { type: string, nullable: true }
           phone: { type: string, nullable: true }
           line_id: { type: string, nullable: true }
+          child: { $ref: "./child.yml#/ChildRefResponse" }
+          guardian_name: { type: string, nullable: true, description: "僅小孩報名" }
           skill_level: { type: integer, nullable: true, description: "該堂課球類的程度" }
           skill_label: { type: string, nullable: true }
           kind: { type: string, enum: [regular, makeup], description: "makeup 代表從別班來補課的學員" }

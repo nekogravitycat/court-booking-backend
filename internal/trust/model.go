@@ -12,6 +12,7 @@ import (
 var (
 	ErrReviewNotFound    = apperror.New(http.StatusNotFound, "review not found")
 	ErrReviewExists      = apperror.New(http.StatusConflict, "you already reviewed this coach for this enrollment")
+	ErrReviewOwnCourse   = apperror.New(http.StatusForbidden, "you cannot review a course you teach")
 	ErrNotAttended       = apperror.New(http.StatusForbidden, "only students who attended a session can review the coach")
 	ErrInvalidRating     = apperror.New(http.StatusBadRequest, "rating must be between 0 and 5 in steps of 0.5")
 	ErrCommentTooLong    = apperror.New(http.StatusBadRequest, "comment must be at most 50 characters")

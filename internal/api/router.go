@@ -13,6 +13,8 @@ import (
 	"github.com/nekogravitycat/court-booking-backend/internal/auth"
 	"github.com/nekogravitycat/court-booking-backend/internal/booking"
 	bookingHttp "github.com/nekogravitycat/court-booking-backend/internal/booking/http"
+	"github.com/nekogravitycat/court-booking-backend/internal/child"
+	childHttp "github.com/nekogravitycat/court-booking-backend/internal/child/http"
 	"github.com/nekogravitycat/court-booking-backend/internal/coach"
 	coachHttp "github.com/nekogravitycat/court-booking-backend/internal/coach/http"
 	"github.com/nekogravitycat/court-booking-backend/internal/course"
@@ -63,6 +65,7 @@ type Config struct {
 	FavoriteService     favorite.Service
 	CoachService        coach.Service
 	CoachGroupService   coach.GroupService
+	ChildService        child.Service
 	CourseService       course.Service
 	PaymentService      course.PaymentService
 	AttendanceService   course.AttendanceService
@@ -171,6 +174,7 @@ func NewRouter(cfg Config) *gin.Engine {
 	skillRatingHandler := skillRatingHttp.NewHandler(cfg.SkillRatingService)
 	notificationHandler := notificationHttp.NewHandler(cfg.NotificationService)
 	coachHandler := coachHttp.NewHandler(cfg.CoachService, cfg.CoachGroupService)
+	childHandler := childHttp.NewHandler(cfg.ChildService)
 	courseHandler := courseHttp.NewHandler(cfg.CourseService, cfg.PaymentService, cfg.AttendanceService)
 	trustHandler := trustHttp.NewHandler(cfg.TrustService)
 
@@ -193,6 +197,7 @@ func NewRouter(cfg Config) *gin.Engine {
 		skillRatingHttp.RegisterRoutes(v1, skillRatingHandler, authMiddleware)
 		notificationHttp.RegisterRoutes(v1, notificationHandler, authMiddleware, sysAdminMiddleware)
 		coachHttp.RegisterRoutes(v1, coachHandler, authMiddleware, optionalAuthMiddleware, sysAdminMiddleware)
+		childHttp.RegisterRoutes(v1, childHandler, authMiddleware)
 		courseHttp.RegisterRoutes(v1, courseHandler, authMiddleware, optionalAuthMiddleware)
 		trustHttp.RegisterRoutes(v1, trustHandler, authMiddleware, sysAdminMiddleware)
 	}

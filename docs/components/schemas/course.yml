@@ -137,9 +137,10 @@ UpdateSessionRequest:
 
 EnrollRequest:
   type: object
-  description: "收費課程必須指定課程接受的付款方式；免費課程不需 body"
+  description: "收費課程必須指定課程接受的付款方式；本人報名免費課程不需 body"
   properties:
     payment_method: { type: string, enum: [onsite, transfer] }
+    child_id: { type: string, format: uuid, description: "替自己登記的小孩報名；省略代表本人" }
 
 SessionResponse:
   type: object
@@ -228,7 +229,16 @@ CourseResponse:
       description: "僅詳情頁回傳"
       items: { $ref: "#/SessionResponse" }
     can_manage: { type: boolean, description: "僅詳情頁：目前使用者能否管理此課程" }
-    my_enrollment_id: { type: string, format: uuid, description: "僅詳情頁：目前使用者的有效報名" }
+    my_enrollment_id: { type: string, format: uuid, description: "僅詳情頁：目前使用者本人的有效報名" }
+    my_child_enrollments:
+      type: array
+      description: "僅詳情頁：目前使用者的小孩的有效報名；沒有時省略"
+      items:
+        type: object
+        properties:
+          enrollment_id: { type: string, format: uuid }
+          child_id: { type: string, format: uuid }
+          name: { type: string }
     participant_stats: { $ref: "#/ParticipantStatsResponse" }
     created_at: { type: string, format: date-time }
 
@@ -238,7 +248,8 @@ EnrollmentResponse:
   properties:
     id: { type: string, format: uuid }
     course_id: { type: string, format: uuid }
-    user_id: { type: string, format: uuid }
+    user_id: { type: string, format: uuid, description: "報名與付款的帳號" }
+    child_id: { type: string, format: uuid, nullable: true, description: "出席的小孩；本人出席時為 null" }
     status: { type: string, enum: [active, cancelled] }
     payment_status: { type: string, enum: [not_required, unpaid, reported, paid, refunded] }
     payment_method: { type: string, enum: [onsite, transfer], nullable: true }
@@ -267,7 +278,7 @@ EnrollmentResponse:
         next_session_at: { type: string, format: date-time, nullable: true }
     student:
       type: object
-      description: "學員資料；列表僅開課者 / 系統管理員可取得"
+      description: "出席者資料；列表僅開課者 / 系統管理員可取得。小孩報名時姓名與程度為小孩的，user_id、phone、line_id 為家長的"
       properties:
         user_id: { type: string, format: uuid }
         display_name: { type: string }
@@ -277,3 +288,5 @@ EnrollmentResponse:
         line_id: { type: string, nullable: true }
         skill_level: { type: integer, nullable: true, description: "該課程球類的程度" }
         skill_label: { type: string, nullable: true }
+        child: { $ref: "./child.yml#/ChildRefResponse" }
+        guardian_name: { type: string, nullable: true, description: "僅小孩報名" }

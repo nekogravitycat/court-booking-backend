@@ -18,7 +18,7 @@ const MaxAttendanceRecords = 200
 // the structured fields on the course; the service re-checks them whenever a
 // student acts, so a stale client cannot bypass them.
 type AttendanceService interface {
-	RequestLeave(ctx context.Context, sessionID, userID, reason string) (*LeaveRequest, error)
+	RequestLeave(ctx context.Context, sessionID, userID, enrollmentID, reason string) (*LeaveRequest, error)
 	CancelLeave(ctx context.Context, leaveID, userID string) error
 	MakeupOptions(ctx context.Context, leaveID string, v Viewer) (MakeupEligibility, []*MakeupOption, error)
 	SelectMakeup(ctx context.Context, leaveID, userID, sessionID string) (*LeaveRequest, error)
@@ -81,7 +81,7 @@ func localTime(t time.Time, tz string) string {
 	return t.In(loc).Format("2006-01-02 15:04")
 }
 
-func (s *attendanceService) RequestLeave(ctx context.Context, sessionID, userID, reason string) (*LeaveRequest, error) {
+func (s *attendanceService) RequestLeave(ctx context.Context, sessionID, userID, enrollmentID, reason string) (*LeaveRequest, error) {
 	if _, err := uuid.Parse(sessionID); err != nil {
 		return nil, ErrSessionNotFound
 	}
@@ -89,7 +89,7 @@ func (s *attendanceService) RequestLeave(ctx context.Context, sessionID, userID,
 	if err != nil {
 		return nil, err
 	}
-	enrollmentID, err := s.att.ExpectedEnrollment(ctx, sessionID, userID)
+	enrollmentID, err = s.att.ExpectedEnrollment(ctx, sessionID, userID, enrollmentID)
 	if err != nil {
 		return nil, err
 	}

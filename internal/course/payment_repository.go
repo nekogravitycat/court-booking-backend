@@ -95,7 +95,7 @@ func NewPgxPaymentRepository(pool *pgxpool.Pool) PaymentRepository {
 	return &pgxPaymentRepository{pool: pool}
 }
 
-const reportColumns = `r.id, r.enrollment_id, e.course_id, c.title, e.user_id, COALESCE(u.display_name, u.username),
+const reportColumns = `r.id, r.enrollment_id, e.course_id, c.title, e.user_id, COALESCE(ch.name, u.display_name, u.username), ch.name,
 	r.last5, r.amount, e.amount_due, r.transferred_at, r.note, r.status, r.review_note, r.reviewed_by, r.reviewed_at, r.created_at`
 
 func reportSelect(withTotal bool) squirrel.SelectBuilder {
@@ -107,12 +107,13 @@ func reportSelect(withTotal bool) squirrel.SelectBuilder {
 		From("public.transfer_reports r").
 		Join("public.enrollments e ON e.id = r.enrollment_id").
 		Join("public.courses c ON c.id = e.course_id").
-		Join("public.users u ON u.id = e.user_id")
+		Join("public.users u ON u.id = e.user_id").
+		LeftJoin("public.children ch ON ch.id = e.child_id")
 }
 
 func scanReport(row pgx.Row, extra ...any) (*TransferReport, error) {
 	var t TransferReport
-	dest := append([]any{&t.ID, &t.EnrollmentID, &t.CourseID, &t.CourseTitle, &t.StudentID, &t.StudentName,
+	dest := append([]any{&t.ID, &t.EnrollmentID, &t.CourseID, &t.CourseTitle, &t.StudentID, &t.StudentName, &t.ChildName,
 		&t.Last5, &t.Amount, &t.ExpectedAmount, &t.TransferredAt, &t.Note, &t.Status, &t.ReviewNote, &t.ReviewedBy, &t.ReviewedAt, &t.CreatedAt}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return nil, err
@@ -323,7 +324,7 @@ func (r *pgxPaymentRepository) SessionInCourse(ctx context.Context, sessionID, c
 	return ok, nil
 }
 
-const cancelColumns = `q.id, q.enrollment_id, e.course_id, c.title, e.user_id, COALESCE(u.display_name, u.username),
+const cancelColumns = `q.id, q.enrollment_id, e.course_id, c.title, e.user_id, COALESCE(ch.name, u.display_name, u.username), ch.name,
 	q.session_id, q.requested_by, q.requester_role, q.reason, q.status, q.resolution, q.refund_amount, q.resolution_note,
 	q.resolved_by, q.resolved_at, q.created_at, e.amount_due, e.payment_status, e.status`
 
@@ -336,12 +337,13 @@ func cancelSelect(withTotal bool) squirrel.SelectBuilder {
 		From("public.cancellation_requests q").
 		Join("public.enrollments e ON e.id = q.enrollment_id").
 		Join("public.courses c ON c.id = e.course_id").
-		Join("public.users u ON u.id = e.user_id")
+		Join("public.users u ON u.id = e.user_id").
+		LeftJoin("public.children ch ON ch.id = e.child_id")
 }
 
 func scanCancellation(row pgx.Row, extra ...any) (*CancellationRequest, error) {
 	var q CancellationRequest
-	dest := append([]any{&q.ID, &q.EnrollmentID, &q.CourseID, &q.CourseTitle, &q.StudentID, &q.StudentName,
+	dest := append([]any{&q.ID, &q.EnrollmentID, &q.CourseID, &q.CourseTitle, &q.StudentID, &q.StudentName, &q.ChildName,
 		&q.SessionID, &q.RequestedBy, &q.RequesterRole, &q.Reason, &q.Status, &q.Resolution, &q.RefundAmount, &q.ResolutionNote,
 		&q.ResolvedBy, &q.ResolvedAt, &q.CreatedAt, &q.AmountDue, &q.PaymentStatus, &q.EnrollmentStatus}, extra...)
 	if err := row.Scan(dest...); err != nil {

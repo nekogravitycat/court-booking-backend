@@ -72,6 +72,15 @@ const (
 	RefCancellation   = "cancellation_request"
 )
 
+// courseLabel names a course in a message to the account holder, telling apart
+// the seats of different children.
+func courseLabel(title string, childName *string) string {
+	if childName == nil {
+		return "\"" + title + "\""
+	}
+	return "\"" + title + "\" (" + *childName + ")"
+}
+
 // TransferReport is a student's report of a bank transfer.
 type TransferReport struct {
 	ID             string
@@ -79,7 +88,8 @@ type TransferReport struct {
 	CourseID       string
 	CourseTitle    string
 	StudentID      string
-	StudentName    string
+	StudentName    string // The attendee: the child's name on a child's enrollment
+	ChildName      *string
 	Last5          string
 	Amount         int
 	ExpectedAmount int // The enrollment's amount due: course fee plus venue fee
@@ -102,7 +112,8 @@ type CancellationRequest struct {
 	CourseID         string
 	CourseTitle      string
 	StudentID        string
-	StudentName      string
+	StudentName      string // The attendee: the child's name on a child's enrollment
+	ChildName        *string
 	SessionID        *string
 	RequestedBy      *string
 	RequesterRole    string
